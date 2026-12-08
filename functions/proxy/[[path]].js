@@ -197,11 +197,13 @@ export async function onRequest(context) {
                  throw new Error(`HTTP error ${response.status}: ${response.statusText}. URL: ${targetUrl}. Body: ${errorBody.substring(0, 150)}`);
             }
 
-            // 读取响应内容为文本
-            const content = await response.text();
+                        // 读取响应内容：文本按文本解码，图片/视频等二进制保留原始字节
+            const buffer = await response.arrayBuffer();
             const contentType = response.headers.get('Content-Type') || '';
-            logDebug(`请求成功: ${targetUrl}, Content-Type: ${contentType}, 内容长度: ${content.length}`);
-            return { content, contentType, responseHeaders: response.headers }; // 同时返回原始响应头
+            const isText = /text\/|json|javascript|xml|m3u8|mpegurl/i.test(contentType);
+            const content = isText ? new TextDecoder().decode(buffer) : new Uint8Array(buffer);
+            logDebug(`请求成功: ${targetUrl}, Content-Type: ${contentType}, 内容长度: ${buffer.byteLength}`);
+            return { content, contentType, responseHeaders: response.headers, isText };
 
         } catch (error) {
              logDebug(`请求彻底失败: ${targetUrl}: ${error.message}`);
@@ -428,7 +430,7 @@ export async function onRequest(context) {
         logDebug(`收到代理请求: ${targetUrl}`);
 
         // --- 缓存检查 (KV) ---
-        const cacheKey = `proxy_raw:${targetUrl}`; // 使用原始内容的缓存键
+                const cacheKey = `proxy_raw_v2:${targetUrl}`; // 版本升级，避免命中旧的损坏缓存
         let kvNamespace = null;
         try {
             kvNamespace = env.LIBRETV_PROXY_KV;
@@ -467,10 +469,10 @@ export async function onRequest(context) {
         }
 
         // --- 实际请求 ---
-        const { content, contentType, responseHeaders } = await fetchContentWithType(targetUrl);
+              const { content, contentType, responseHeaders, isText } = await fetchContentWithType(targetUrl);
 
         // --- 写入缓存 (KV) ---
-        if (kvNamespace) {
+                if (kvNamespace && isText) {
              try {
                  const headersToCache = {};
                  responseHeaders.forEach((value, key) => { headersToCache[key.toLowerCase()] = value; });
